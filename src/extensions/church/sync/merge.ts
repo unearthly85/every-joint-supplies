@@ -65,6 +65,9 @@ interface ServiceFieldConflict extends ItemConflict {
  * and list an ItemConflict. The same rule runs on the service-level fields
  * (a conflict there has itemId "service:" + field name). Mine's section and
  * item order is kept; items only theirs has are appended to the same section;
+ * Items are matched by id across all sections: an item one side moved is taken
+ * from that side; an item both sides moved to different sections is a conflict
+ * with itemId "move:" + id.
  * a section only theirs has (and base did not have) is added after the section
  * that precedes it in theirs, or at the end. Equality is canonical JSON.
  */
@@ -78,26 +81,39 @@ export function mergeServices(base: ChurchService | null, mine: ChurchService, t
         target[field] = outcome.value
         if (outcome.conflict) conflicts.push(serviceFieldConflict(field, baseValue, mine[field], theirs[field]))
     }
+    const baseAt = locateItems(base)
+    const mineAt = locateItems(mine)
+    const theirsAt = locateItems(theirs)
+    const mineSectionIds = new Set(mine.sections.map((s) => s.id))
     for (const section of mine.sections) {
-        const baseSection = base?.sections.find((s) => s.id === section.id) ?? null
         const theirsSection = theirs.sections.find((s) => s.id === section.id) ?? null
-        const baseItems = itemMap(baseSection)
         const mineItems = itemMap(section)
-        const theirsItems = itemMap(theirsSection)
         const items: ServiceItem[] = []
         for (const item of section.items) {
-            const baseItem = baseItems.get(item.id) ?? null
-            const theirsItem = theirsItems.get(item.id) ?? null
+            const baseAtItem = baseAt.get(item.id) ?? null
+            const theirsAtItem = theirsAt.get(item.id) ?? null
+            let lives = whereItemLives(baseAtItem?.sectionId ?? null, section.id, theirsAtItem?.sectionId ?? null)
+            if (lives === "theirs" && theirsAtItem && !mineSectionIds.has(theirsAtItem.sectionId)) lives = "mine"
+            if (lives === "theirs") continue // theirs moved it alone; it is placed with theirs' section below
+            const baseItem = baseAtItem?.item ?? null
+            const theirsItem = theirsAtItem?.item ?? null
             const outcome = threeWay(baseItem, item, theirsItem)
             if (outcome.value) items.push(outcome.value)
             if (outcome.conflict) conflicts.push({ itemId: item.id, sectionId: section.id, base: baseItem, mine: item, theirs: theirsItem })
+            if (lives === "conflict" && theirsAtItem) {
+                conflicts.push({ itemId: "move:" + item.id, sectionId: section.id, base: baseItem, mine: item, theirs: theirsItem, kind: "move", move: { base: baseAtItem?.sectionId ?? null, mine: section.id, theirs: theirsAtItem.sectionId } })
+            }
         }
         for (const item of theirsSection?.items ?? []) {
             if (mineItems.has(item.id)) continue
-            const baseItem = baseItems.get(item.id) ?? null
-            const outcome = threeWay(baseItem, null, item)
+            const baseAtItem = baseAt.get(item.id) ?? null
+            const mineAtItem = mineAt.get(item.id) ?? null
+            if (mineAtItem !== null && whereItemLives(baseAtItem?.sectionId ?? null, mineAtItem.sectionId, section.id) !== "theirs") continue // mine has it in another section and keeps it there
+            const baseItem = baseAtItem?.item ?? null
+            const mineItem = mineAtItem?.item ?? null
+            const outcome = threeWay(baseItem, mineItem, item)
             if (outcome.value) items.push(outcome.value)
-            if (outcome.conflict) conflicts.push({ itemId: item.id, sectionId: section.id, base: baseItem, mine: null, theirs: item })
+            if (outcome.conflict) conflicts.push({ itemId: item.id, sectionId: section.id, base: baseItem, mine: mineItem, theirs: item })
         }
         merged.sections.push({ ...section, items })
     }
@@ -158,6 +174,8 @@ function addTheirsOnlySections(merged: ChurchService, base: ChurchService | null
  * applySongPartChoices). A service-field conflict takes "mine" or "theirs".
  * A section conflict (itemId "section:" + id; mine deleted the section, theirs
  * changed it) takes "mine" (stays deleted) or "theirs" (theirs' section is kept).
+ * A move conflict (itemId "move:" + id) takes "mine" or "theirs" and puts the
+ * item in that side's section.
  * Throws when the id is not a conflict in the result or the choice does not
  * fit the conflict.
  */
@@ -168,6 +186,7 @@ export function resolveConflict(result: MergeResult, itemId: string, choice: Con
     const merged = JSON.parse(JSON.stringify(result.merged)) as ChurchService
     if (itemId.startsWith("service:")) resolveServiceConflict(merged, conflict, choice)
     else if (itemId.startsWith("section:")) resolveSectionConflict(merged, conflict, choice)
+    else if (itemId.startsWith("move:")) resolveMoveConflict(merged, conflict, choice)
     else resolveItemConflict(merged, conflict, choice)
     return { merged, conflicts: result.conflicts.filter((_, i) => i !== index) }
 }
@@ -249,6 +268,35 @@ function serviceFieldConflict(field: ServiceFieldName, base: unknown, mine: unkn
     return conflict
 }
 
+interface LocatedItem {
+    sectionId: string
+    item: ServiceItem
+}
+
+/** Every item of a service by id, with the id of the section it sits in. The first copy wins if an id repeats. */
+function locateItems(service: ChurchService | null): Map<string, LocatedItem> {
+    const map = new Map<string, LocatedItem>()
+    for (const section of service?.sections ?? []) {
+        for (const item of section.items) {
+            if (!map.has(item.id)) map.set(item.id, { sectionId: section.id, item })
+        }
+    }
+    return map
+}
+
+/**
+ * Which side decides the section of an item that both sides have: "mine" or
+ * "theirs" when only that side moved it, "conflict" when both moved it to
+ * different sections (or both added it in different sections).
+ */
+function whereItemLives(baseSection: string | null, mineSection: string, theirsSection: string | null): "mine" | "theirs" | "conflict" {
+    if (theirsSection === null || theirsSection === mineSection) return "mine"
+    if (baseSection === null) return "conflict"
+    if (mineSection === baseSection) return "theirs"
+    if (theirsSection === baseSection) return "mine"
+    return "conflict"
+}
+
 function itemMap(section: ServiceSection | null): Map<string, ServiceItem> {
     const map = new Map<string, ServiceItem>()
     for (const item of section?.items ?? []) {
@@ -279,6 +327,22 @@ function resolveSectionConflict(merged: ChurchService, conflict: ItemConflict, c
     const copy = JSON.parse(JSON.stringify(chosen)) as ServiceSection
     if (at === -1) merged.sections.push(copy)
     else merged.sections[at] = copy
+}
+
+function resolveMoveConflict(merged: ChurchService, conflict: ItemConflict, choice: ConflictChoice): void {
+    if (choice !== "mine" && choice !== "theirs") throw new Error("A move conflict resolves to mine or theirs")
+    const places = conflict.move
+    if (!places) throw new Error("This conflict does not carry both places of the item")
+    const itemId = conflict.itemId.slice("move:".length)
+    const target = merged.sections.find((s) => s.id === places[choice]) ?? merged.sections[merged.sections.length - 1]
+    if (!target) return
+    for (const section of merged.sections) {
+        const index = section.items.findIndex((existing) => existing.id === itemId)
+        if (index === -1) continue
+        const [item] = section.items.splice(index, 1)
+        target.items.push(item)
+        return
+    }
 }
 
 function resolveItemConflict(merged: ChurchService, conflict: ItemConflict, choice: ConflictChoice): void {
