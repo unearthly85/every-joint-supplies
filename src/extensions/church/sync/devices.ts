@@ -132,8 +132,8 @@ export async function safetyCode(officePublicKey: Uint8Array, request: JoinReque
     }
     const [first, second] = sortedKeys(officePublicKey, devicePublicKey)
     const digest = s.crypto_generichash(8, concatBytes([s.from_string(SAFETY_DOMAIN), first, second, nonce]), null)
-    let value = 0n
-    for (const byte of digest) value = (value << 8n) | BigInt(byte)
+    let value = BigInt(0)
+    for (const byte of digest) value = (value << BigInt(8)) | BigInt(byte)
     const digits = (value % BigInt(SAFETY_MODULUS)).toString().padStart(6, "0")
     return `${digits.slice(0, 3)} ${digits.slice(3)}`
 }

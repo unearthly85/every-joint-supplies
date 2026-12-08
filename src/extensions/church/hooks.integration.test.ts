@@ -40,6 +40,12 @@ describe("the P0-10 electron hooks survive an upstream merge", () => {
         expect(main).toContain("ipcMain.on(CHURCH_KEY_CHANNEL, receiveChurchKey)")
     })
 
+    it("registers the church sync IPC channel and stops the sync node on quit (P0-11 n9g)", () => {
+        const main = readFileSync(join(process.cwd(), "src", "electron", "index.ts"), "utf8")
+        expect(main).toContain("ipcMain.on(CHURCH_SYNC_CHANNEL, receiveChurchSync)")
+        expect(main).toContain("void stopChurchSync()")
+    })
+
     it("ships the built church crypto in the installer files", () => {
         const builder = requireFromRepoRoot("./config/building/electron-builder.fork.cjs")
         expect(builder.files).toContain("build/extensions/**")
