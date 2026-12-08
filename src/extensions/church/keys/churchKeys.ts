@@ -243,6 +243,38 @@ export class ChurchKeys {
         return { count }
     }
 
+    /**
+     * Run fn with the unlocked church key, inside the main process only
+     * (P0-11 n9d: sync seals and opens version files, and seals the church key
+     * to an approved device). The key given to fn is this service's own
+     * buffer: fn must not keep it past its own work or hand it to the
+     * renderer. Throws ChurchKeyError when the church files are locked.
+     */
+    async withChurchKey<T>(fn: (key: Uint8Array) => Promise<T>): Promise<T> {
+        if (this.held === null) throw new ChurchKeyError("Unlock the church files first.")
+        return fn(this.held.key)
+    }
+
+    /**
+     * Take the church key this computer received from the office PC after
+     * approval (P0-11 n9d): save the church key file the office sent (its
+     * passphrase and recovery slots, never the key in plain form), hold the
+     * key, and remember it when the OS protector is available. Refuses when
+     * this computer already has a church key file, or when the file does not
+     * belong to this key.
+     */
+    async adoptChurchKey(churchKey: Uint8Array, file: ChurchKeyFile): Promise<ChurchKeyStatus> {
+        await this.status()
+        if (this.file !== null && this.file !== undefined) throw new ChurchKeyError("This computer already has church files.")
+        if ((await keyId(churchKey)) !== file.kid) throw new ChurchKeyError("The church key from the office computer does not match.")
+        await saveChurchKeyFile(this.deps.dir, file)
+        this.file = file
+        const held: HeldKey = { key: churchKey, remembered: false }
+        await this.remember(held)
+        this.held = held
+        return this.statusOf()
+    }
+
     /** Remember the key on this computer when the protector is available; otherwise remember nothing. */
     private async remember(held: HeldKey): Promise<void> {
         const protector = this.deps.protector

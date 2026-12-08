@@ -17,7 +17,7 @@ const GENERIC_ERROR = "Something went wrong with the church files."
  * "basic_text" backend is not protection (no keyring), so the passphrase is
  * asked at each start.
  */
-const protector: KeyProtector = {
+export const protector: KeyProtector = {
     available(): boolean {
         return safeStorage.isEncryptionAvailable() && !(process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")
     },
@@ -49,6 +49,11 @@ async function readChurchData(): Promise<ChurchRecord[]> {
 
 /** The one ChurchKeys instance of the main process, created on first use. */
 let keys: ChurchKeys | null = null
+
+/** The one ChurchKeys instance, shared with the sync wiring (P0-11 n9d). */
+export function getChurchKeys(): ChurchKeys {
+    return getKeys()
+}
 
 function getKeys(): ChurchKeys {
     if (keys === null) {
