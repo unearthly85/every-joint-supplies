@@ -59,7 +59,8 @@ interface ServiceFieldConflict extends ItemConflict {
  * and list an ItemConflict. The same rule runs on the service-level fields
  * (a conflict there has itemId "service:" + field name). Mine's section and
  * item order is kept; items only theirs has are appended to the same section;
- * sections only theirs has are not added. Equality is canonical JSON.
+ * a section only theirs has (and base did not have) is added after the section
+ * that precedes it in theirs, or at the end. Equality is canonical JSON.
  */
 export function mergeServices(base: ChurchService | null, mine: ChurchService, theirs: ChurchService): MergeResult {
     const conflicts: ItemConflict[] = []
@@ -94,7 +95,35 @@ export function mergeServices(base: ChurchService | null, mine: ChurchService, t
         }
         merged.sections.push({ ...section, items })
     }
+    addTheirsOnlySections(merged, base, mine, theirs)
     return { merged, conflicts }
+}
+
+/**
+ * Put a copy of theirs' version of `section` into merged.sections, right after
+ * the nearest section that comes before it in theirs and is already in merged.
+ * When no section before it is in merged, it goes at the end.
+ */
+function insertSectionLikeTheirs(merged: ChurchService, theirs: ChurchService, section: ServiceSection): void {
+    const copy = JSON.parse(JSON.stringify(section)) as ServiceSection
+    const position = theirs.sections.findIndex((s) => s.id === section.id)
+    for (let i = position - 1; i >= 0; i--) {
+        const at = merged.sections.findIndex((s) => s.id === theirs.sections[i].id)
+        if (at !== -1) {
+            merged.sections.splice(at + 1, 0, copy)
+            return
+        }
+    }
+    merged.sections.push(copy)
+}
+
+/** A section only theirs has (not in mine, not in base) is new on their side: add it with its items. */
+function addTheirsOnlySections(merged: ChurchService, base: ChurchService | null, mine: ChurchService, theirs: ChurchService): void {
+    for (const section of theirs.sections) {
+        if (mine.sections.some((s) => s.id === section.id)) continue
+        if (base?.sections.some((s) => s.id === section.id)) continue
+        insertSectionLikeTheirs(merged, theirs, section)
+    }
 }
 
 /**

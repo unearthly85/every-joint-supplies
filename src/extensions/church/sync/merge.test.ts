@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { ChurchService, ServiceItem, SongPart } from "../service/model"
+import type { ChurchService, ServiceItem, ServiceSection, SongPart } from "../service/model"
 import { applySongPartChoices, mergeRecord, mergeServices, resolveConflict, songPartChoices, type MergeResult } from "./merge"
 
 function service(items: ServiceItem[], overrides: Partial<ChurchService> = {}): ChurchService {
@@ -33,6 +33,18 @@ const BASE_ARRANGEMENT = ["v1", "c", "v2"]
 
 function lantern(parts: SongPart[] = BASE_PARTS, arrangement: string[] = BASE_ARRANGEMENT): ServiceItem {
     return { id: "song-lantern", type: "song", name: "Little lantern", parts, arrangement }
+}
+
+function sectionOf(id: string, items: ServiceItem[]): ServiceSection {
+    return { id, kind: "custom", name: id, items }
+}
+
+function withSections(sections: ServiceSection[]): ChurchService {
+    return { ...service([]), sections }
+}
+
+function sectionIds(merged: ChurchService): string[] {
+    return merged.sections.map((section) => section.id)
 }
 
 function baseService(): ChurchService {
@@ -409,5 +421,47 @@ describe("resolveConflict with song parts", () => {
         const resolved = resolveConflict(result, "service:startTime", "mine")
         expect(resolved.conflicts).toEqual([])
         expect(resolved.merged.startTime).toBe("10:15:00")
+    })
+})
+
+describe("mergeServices: sections only theirs has (n3x1)", () => {
+    const welcome = announcement("welcome", "Welcome", "Welcome slides")
+    const closing = announcement("benediction", "Benediction", "Go in peace")
+
+    it("adds a new section after the section before it in theirs, with its items and no conflict", () => {
+        const base = withSections([sectionOf("main", [welcome]), sectionOf("closing", [closing])])
+        const mine = withSections([sectionOf("main", [announcement("welcome", "Welcome", "Welcome, good morning")]), sectionOf("closing", [closing])])
+        const theirs = withSections([sectionOf("main", [welcome]), sectionOf("prayer", [announcement("prayer-1", "Opening prayer", "Let us pray"), announcement("prayer-2", "Closing prayer", "Amen")]), sectionOf("closing", [closing])])
+        const result = mergeServices(base, mine, theirs)
+        expect(result.conflicts).toEqual([])
+        expect(sectionIds(result.merged)).toEqual(["main", "prayer", "closing"])
+        expect(result.merged.sections[1].items.map((item) => item.id)).toEqual(["prayer-1", "prayer-2"])
+        expect(slideText(itemIn(result.merged, "welcome"))).toBe("Welcome, good morning")
+    })
+
+    it("puts a theirs-only section at the end when nothing before it in theirs is in the result", () => {
+        const base = withSections([sectionOf("main", [welcome])])
+        const mine = withSections([sectionOf("main", [welcome])])
+        const theirs = withSections([sectionOf("extra", [announcement("extra-1", "Extra", "Extra slide")]), sectionOf("main", [welcome])])
+        const result = mergeServices(base, mine, theirs)
+        expect(result.conflicts).toEqual([])
+        expect(sectionIds(result.merged)).toEqual(["main", "extra"])
+    })
+
+    it("adds a theirs-only section when there is no common ancestor", () => {
+        const mine = withSections([sectionOf("main", [welcome])])
+        const theirs = withSections([sectionOf("main", [welcome]), sectionOf("extra", [announcement("extra-1", "Extra", "Extra slide")])])
+        const result = mergeServices(null, mine, theirs)
+        expect(result.conflicts).toEqual([])
+        expect(sectionIds(result.merged)).toEqual(["main", "extra"])
+    })
+
+    it("does not add a section that mine deleted and theirs left alone", () => {
+        const base = withSections([sectionOf("main", [welcome]), sectionOf("closing", [closing])])
+        const mine = withSections([sectionOf("main", [welcome])])
+        const theirs = withSections([sectionOf("main", [welcome]), sectionOf("closing", [closing])])
+        const result = mergeServices(base, mine, theirs)
+        expect(result.conflicts).toEqual([])
+        expect(sectionIds(result.merged)).toEqual(["main"])
     })
 })
