@@ -1,5 +1,7 @@
 export { heads, isAncestor, relation, commonAncestors, missingParents } from "./graph"
 export type { StampLike } from "./graph"
+export { decodeJoinCode, encodeJoinCode, newAccessKey, openMessage, sealMessage } from "./joincode"
+export type { JoinInfo } from "./joincode"
 export { applySongPartChoices, mergeRecord, mergeServices, resolveConflict, songPartChoices } from "./merge"
 export type { ItemConflict, MergeResult, PartChoice } from "./merge"
 export { listVersions, readVersion, recordHeads, storeVersion } from "./replica"
