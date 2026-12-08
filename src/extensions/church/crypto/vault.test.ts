@@ -1,6 +1,14 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { EnvelopeError, newKey } from "./envelope"
-import { getRecord, memoryFolder, openRecord, putRecord, recordFileName } from "./vault"
+import { getSodium } from "./sodium"
+import { deriveSubkeys, getRecord, memoryFolder, openRecord, putRecord, recordFileName, recordTag } from "./vault"
+
+interface Vectors {
+    keyHex: string
+}
+
+const vectors = JSON.parse(readFileSync(new URL("./test-vectors.json", import.meta.url), "utf8")) as Vectors
 
 interface ShowRecord {
     name: string
@@ -52,8 +60,9 @@ describe("vault records", () => {
         const names = await folder.list()
         expect(names).toHaveLength(3)
         for (const name of names) {
+            const tagPart = name.replace(/^(show|project|order)-/, "")
             for (const secret of secrets) {
-                expect(name).not.toContain(secret)
+                expect(tagPart).not.toContain(secret)
             }
             const content = folder.files.get(name)
             expect(content).not.toBeNull()
@@ -107,5 +116,31 @@ describe("recordFileName", () => {
     it("differs for a different kind with the same id", async () => {
         const key = await newKey()
         expect(await recordFileName(key, "show", "lantern-hymn")).not.toBe(await recordFileName(key, "project", "lantern-hymn"))
+    })
+})
+
+describe("deriveSubkeys", () => {
+    it("derives the tag and enc subkeys (fixed vector)", async () => {
+        const s = await getSodium()
+        const key = s.from_hex(vectors.keyHex)
+        const { tag, enc } = await deriveSubkeys(key)
+        expect(s.to_hex(tag)).toBe("5694bcc322433adff25551eb3d497b613a76cd24cbb2d741ba2afde02e641b5f")
+        expect(s.to_hex(enc)).toBe("7b561bbd25d67af27e39fff78c9e276163226274daae05a383bb33d8e0bb1622")
+        expect(s.to_hex(tag)).not.toBe(s.to_hex(enc))
+        expect(s.to_hex(tag)).not.toBe(vectors.keyHex)
+        expect(s.to_hex(enc)).not.toBe(vectors.keyHex)
+    })
+
+    it("throws an EnvelopeError for a key that is not 32 bytes", async () => {
+        const s = await getSodium()
+        await expect(deriveSubkeys(s.from_hex(vectors.keyHex.slice(0, 62)))).rejects.toBeInstanceOf(EnvelopeError)
+    })
+})
+
+describe("recordTag", () => {
+    it("record tag uses the tag subkey (fixed vector)", async () => {
+        const s = await getSodium()
+        const key = s.from_hex(vectors.keyHex)
+        expect(await recordTag(key, "show", "lantern-hymn")).toBe("71baef536dbe1000f0ec23cd71890ff5")
     })
 })

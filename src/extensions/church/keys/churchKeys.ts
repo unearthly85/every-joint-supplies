@@ -206,6 +206,7 @@ export class ChurchKeys {
                 throw err2
             }
         }
+        if (this.held !== null && this.held.key !== key) memzero(this.held.key)
         const held: HeldKey = { key, remembered: false }
         this.held = held
         await this.remember(held)
