@@ -1,3 +1,5 @@
+export { approveDevice, deviceId, isDeviceAllowed, makeJoinRequest, newDeviceKeyPair, openSealedChurchKey, revokeDevice, safetyCode, sealChurchKeyForDevice } from "./devices"
+export type { DeviceKeyPair, DeviceRecord, DeviceRegistry, JoinRequest, SealedChurchKey } from "./devices"
 export { heads, isAncestor, relation, commonAncestors, missingParents } from "./graph"
 export type { StampLike } from "./graph"
 export { decodeJoinCode, encodeJoinCode, newAccessKey, openMessage, sealMessage } from "./joincode"
