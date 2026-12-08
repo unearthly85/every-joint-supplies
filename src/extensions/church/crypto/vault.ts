@@ -56,7 +56,7 @@ export const ENC_SUBKEY_CTX = "EJSenc01"
  * key. Throws EnvelopeError when the church key is not 32 bytes.
  */
 export async function deriveSubkeys(churchKey: Uint8Array): Promise<{ tag: Uint8Array; enc: Uint8Array }> {
-    if (churchKey.length !== 32) throw new EnvelopeError("The church key must be exactly 32 bytes.")
+    if (churchKey.length !== 32) throw new EnvelopeError()
     const s = await getSodium()
     return {
         tag: s.crypto_kdf_derive_from_key(32, TAG_SUBKEY_ID, TAG_SUBKEY_CTX, churchKey),
