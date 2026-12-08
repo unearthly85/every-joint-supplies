@@ -2,6 +2,7 @@ import WebSocket, { WebSocketServer } from "ws"
 import type { HostFolder } from "../crypto/vault"
 import { serveFolder, type SyncLink, type SyncRequest, type SyncResponse } from "./exchange"
 import { openMessage, sealMessage } from "./joincode"
+import { isJoinWireRequest, type JoinDesk } from "./joindesk"
 
 /** The largest message the transport accepts, in bytes: 32 MiB. */
 const MAX_MESSAGE_BYTES = 32 * 1024 * 1024
@@ -30,7 +31,7 @@ function toText(data: WebSocket.RawData): string {
  * connections. Only the node process calls this; an editor connects with
  * connectNode.
  */
-export async function startNodeServer(opts: { folder: HostFolder; accessKey: Uint8Array; host?: string; port?: number }): Promise<{
+export async function startNodeServer(opts: { folder: HostFolder; accessKey: Uint8Array; host?: string; port?: number; desk?: JoinDesk }): Promise<{
     port: number
     close(): Promise<void>
 }> {
@@ -50,7 +51,7 @@ export async function startNodeServer(opts: { folder: HostFolder; accessKey: Uin
                 socket.close()
                 return
             }
-            const reply = await serving.request(frame.msg as SyncRequest)
+            const reply = isJoinWireRequest(frame.msg) && opts.desk !== undefined ? await opts.desk.handle(frame.msg) : await serving.request(frame.msg as SyncRequest)
             socket.send(await sealMessage(opts.accessKey, { id: frame.id, msg: reply }))
         } catch {
             socket.close()
