@@ -62,6 +62,10 @@ The "Add a hymn" box on the Sunday song panel (`SundayOrder.svelte`) is the volu
 
 `ChurchFiles.svelte` is the "Church files" block on the New Sunday panel (P0-10 e7): set up this church (a passphrase, and a recovery code shown once with a group the volunteer types back), unlock with the passphrase or the recovery code, save a church copy, and forget on this computer. It talks to the service only through `keys/client.ts`, shows every failure as plain text, clears the password inputs after each request, and uses one-way handlers only (no `bind:value` write-back). The volunteer never sees the words key, encrypt, cipher, or Argon.
 
+## Sync
+
+`sync/versions.ts` is the versioned, encrypted service record for sync (P0-11 n1): each edit becomes a version — a stamp (a content-addressed id, the parent version ids, the device, and a per-device sequence number) with the content and an optional tombstone — sealed under the church key with the same per-record context the vault uses, so a version file copied under another record fails to open. Version files are named `kind-<record tag>.<version id>.ejs`, so a node or host folder sees only file names and opaque bytes while the history and the content stay inside the ciphertext, letting sync order versions and spot two people editing at the same time. Pure TypeScript, no UI, no network, no disk I/O.
+
 ## Stage display
 
 `stage/layout.ts` builds the default stage layout (current words, part label, next words and item, clock, notes, and a stage message) and reads or sets the notes, chords, and message switches on it.
