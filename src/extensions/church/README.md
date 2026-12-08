@@ -66,6 +66,8 @@ The "Add a hymn" box on the Sunday song panel (`SundayOrder.svelte`) is the volu
 
 `sync/versions.ts` is the versioned, encrypted service record for sync (P0-11 n1): each edit becomes a version — a stamp (a content-addressed id, the parent version ids, the device, and a per-device sequence number) with the content and an optional tombstone — sealed under the church key with the same per-record context the vault uses, so a version file copied under another record fails to open. Version files are named `kind-<record tag>.<version id>.ejs`, so a node or host folder sees only file names and opaque bytes while the history and the content stay inside the ciphertext, letting sync order versions and spot two people editing at the same time. Pure TypeScript, no UI, no network, no disk I/O.
 
+`sync/graph.ts` is the version graph helper for sync (P0-11 n2): over stamps (ids with parent ids) it finds the heads, tests ancestry with a visited set so cycles cannot hang it, compares two head sets into same / theirs-ahead / mine-ahead / diverged, finds the lowest common ancestors, and lists parents that point at versions not yet received. Pure TypeScript, no UI, no network, no disk I/O.
+
 ## Stage display
 
 `stage/layout.ts` builds the default stage layout (current words, part label, next words and item, clock, notes, and a stage message) and reads or sets the notes, chords, and message switches on it.
