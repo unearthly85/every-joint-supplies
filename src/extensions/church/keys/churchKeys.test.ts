@@ -126,6 +126,17 @@ describe("churchKeys", () => {
         expect(await second.unlock(typed)).toEqual({ state: "unlocked", churchName: CHURCH, remembered: true, canRemember: true })
     })
 
+    it("re-unlock zeroes the previously held key", async () => {
+        const keys = new ChurchKeys(deps())
+        await setupChurch(keys)
+        const heldBefore = (keys as unknown as { held: { key: Uint8Array } | null }).held
+        expect(heldBefore).not.toBeNull()
+        const captured = (heldBefore as { key: Uint8Array }).key
+        expect(await keys.unlock(PASSPHRASE)).toEqual({ state: "unlocked", churchName: CHURCH, remembered: true, canRemember: true })
+        for (let i = 0; i < captured.length; i++) expect(captured[i]).toBe(0)
+        expect(await keys.status()).toEqual({ state: "unlocked", churchName: CHURCH, remembered: true, canRemember: true })
+    })
+
     it("a wrong secret gives the plain error without the secret in the message", async () => {
         const keys = new ChurchKeys(deps())
         await setupChurch(keys)

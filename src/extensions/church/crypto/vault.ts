@@ -1,4 +1,4 @@
-import { envelopeToString, openText, parseEnvelope, sealText } from "./envelope"
+import { envelopeToString, EnvelopeError, openText, parseEnvelope, sealText } from "./envelope"
 import { getSodium } from "./sodium"
 
 /** The kind of service record stored in a host folder: a show (song/deck), a project (service plan), or our Sunday order. */
@@ -41,12 +41,38 @@ export function memoryFolder(): HostFolder & { files: Map<string, string> } {
 }
 
 /**
+ * The subkey ids and contexts for the two derived subkeys. libsodium's KDF
+ * needs a context of exactly 8 bytes; these are that context, in plain text.
+ */
+export const TAG_SUBKEY_ID = 1
+export const TAG_SUBKEY_CTX = "EJStag01"
+export const ENC_SUBKEY_ID = 2
+export const ENC_SUBKEY_CTX = "EJSenc01"
+
+/**
+ * Derive two 32-byte subkeys from the church key with libsodium's KDF: one
+ * for the record tag (a keyed hash) and one for sealing the record (the AEAD
+ * key). The church key itself is never used directly as a hash key or an AEAD
+ * key. Throws EnvelopeError when the church key is not 32 bytes.
+ */
+export async function deriveSubkeys(churchKey: Uint8Array): Promise<{ tag: Uint8Array; enc: Uint8Array }> {
+    if (churchKey.length !== 32) throw new EnvelopeError()
+    const s = await getSodium()
+    return {
+        tag: s.crypto_kdf_derive_from_key(32, TAG_SUBKEY_ID, TAG_SUBKEY_CTX, churchKey),
+        enc: s.crypto_kdf_derive_from_key(32, ENC_SUBKEY_ID, ENC_SUBKEY_CTX, churchKey)
+    }
+}
+
+/**
  * A keyed BLAKE2b-128 tag for a record (32 hex chars). Because the hash is
- * keyed, neither titles nor ids ever appear in plain text.
+ * keyed, neither titles nor ids ever appear in plain text. The key is the
+ * tag subkey derived from the church key, never the church key itself.
  */
 export async function recordTag(key: Uint8Array, kind: RecordKind, id: string): Promise<string> {
     const s = await getSodium()
-    return s.to_hex(s.crypto_generichash(16, s.from_string(kind + ":" + id), key))
+    const { tag } = await deriveSubkeys(key)
+    return s.to_hex(s.crypto_generichash(16, s.from_string(kind + ":" + id), tag))
 }
 
 /**
@@ -66,11 +92,13 @@ function recordCtx(kind: RecordKind, tag: string): string {
  * Seal a record's JSON under a key. The context binds the record to its kind
  * and id tag, so a file copied over another record fails to open. The raw id
  * never goes into the context (the context is stored in plain in the envelope
- * header); only its keyed tag does.
+ * header); only its keyed tag does. The AEAD key is the enc subkey derived
+ * from the church key, never the church key itself.
  */
 export async function sealRecord(key: Uint8Array, kind: RecordKind, id: string, data: unknown): Promise<string> {
     const tag = await recordTag(key, kind, id)
-    const env = await sealText(key, JSON.stringify(data), recordCtx(kind, tag))
+    const { enc } = await deriveSubkeys(key)
+    const env = await sealText(enc, JSON.stringify(data), recordCtx(kind, tag))
     return envelopeToString(env)
 }
 
@@ -80,8 +108,9 @@ export async function sealRecord(key: Uint8Array, kind: RecordKind, id: string, 
  */
 export async function openRecord<T>(key: Uint8Array, kind: RecordKind, id: string, text: string): Promise<T> {
     const tag = await recordTag(key, kind, id)
+    const { enc } = await deriveSubkeys(key)
     const env = parseEnvelope(text)
-    const plain = await openText(key, env, recordCtx(kind, tag))
+    const plain = await openText(enc, env, recordCtx(kind, tag))
     return JSON.parse(plain) as T
 }
 
