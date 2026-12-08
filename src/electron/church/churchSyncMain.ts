@@ -2,12 +2,18 @@ import type { IpcMainEvent } from "electron"
 import { join } from "node:path"
 import { diskFolder, loadChurchKeyFile } from "../../extensions/church/crypto/disk"
 import { getSodium } from "../../extensions/church/crypto/sodium"
-import { deviceId, type DeviceKeyPair } from "../../extensions/church/sync/devices"
-import { advertiseNode, joinInfoForLan, lanAddresses, LAN_LISTEN_HOST } from "../../extensions/church/sync/discovery"
-import { encodeJoinCode, newAccessKey } from "../../extensions/church/sync/joincode"
+import { deviceId, makeJoinRequest, openSealedChurchKey, safetyCode, type DeviceKeyPair } from "../../extensions/church/sync/devices"
+import { advertiseNode, joinInfoForLan, lanAddresses, LAN_LISTEN_HOST, nodeUrl } from "../../extensions/church/sync/discovery"
+import { syncWith } from "../../extensions/church/sync/exchange"
+import { decodeJoinCode, encodeJoinCode, newAccessKey } from "../../extensions/church/sync/joincode"
+import { joinNode } from "../../extensions/church/sync/joinclient"
 import { JoinDesk } from "../../extensions/church/sync/joindesk"
-import { loadDeviceRegistry, loadOrCreateDeviceKeyPair, loadSyncSettings, saveDeviceRegistry, saveSyncSettings, type SyncSettings } from "../../extensions/church/sync/nodestore"
-import { startNodeServer } from "../../extensions/church/sync/transport"
+import type { MergeResult } from "../../extensions/church/sync/merge"
+import { loadDeviceRegistry, loadOrCreateDeviceKeyPair, saveDeviceRegistry, type SyncSettings } from "../../extensions/church/sync/nodestore"
+import { loadSettingsForThisComputer, saveSettingsForThisComputer } from "../../extensions/church/sync/joinsettings"
+import { commitResolution, reconcileService } from "../../extensions/church/sync/reconcile"
+import { applyPicks, conflictRows, type Pick } from "../../extensions/church/sync/conflictview"
+import { connectNode, startNodeServer } from "../../extensions/church/sync/transport"
 import { appDataPath } from "../data/store"
 import { getDataFolderRoot } from "../utils/files"
 import { getChurchKeys, protector } from "./churchKeyMain"
@@ -25,6 +31,8 @@ let desk: JoinDesk | null = null
 let node: { port: number; close(): Promise<void> } | null = null
 let advert: { stop(): Promise<void> } | null = null
 let settings: SyncSettings | null = null
+let pendingMerge: { recordId: string; result: MergeResult; parents: string[] } | null = null
+let joinState: { request: Awaited<ReturnType<typeof makeJoinRequest>>; officePublicKey: string; url: string; accessKey: Uint8Array } | null = null
 
 async function churchKeyOrNull(): Promise<Uint8Array | null> {
     try {
@@ -51,9 +59,8 @@ function device(): Promise<DeviceKeyPair> {
 
 async function loadSettings(): Promise<SyncSettings> {
     const key = await churchKeyOrNull()
-    if (key === null) throw new Error("Unlock the church files first.")
     if (settings === null) {
-        const loaded = await loadSyncSettings(churchDir, key)
+        const loaded = await loadSettingsForThisComputer(churchDir, key, (await device()).privateKey)
         if (loaded === null) throw new Error("The saved sync settings could not be read.")
         settings = loaded
     }
@@ -61,8 +68,7 @@ async function loadSettings(): Promise<SyncSettings> {
 }
 
 async function saveSettings(): Promise<void> {
-    const key = await churchKeyOrNull()
-    if (key !== null && settings !== null) await saveSyncSettings(churchDir, key, settings)
+    if (settings !== null) await saveSettingsForThisComputer(churchDir, await churchKeyOrNull(), (await device()).privateKey, settings)
 }
 
 async function getDesk(): Promise<JoinDesk> {
@@ -111,6 +117,46 @@ async function status(): Promise<unknown> {
     }
 }
 
+async function fromB64(text: string): Promise<Uint8Array> {
+    const s = await getSodium()
+    return s.from_base64(text, s.base64_variants.ORIGINAL)
+}
+
+async function syncNow(): Promise<unknown> {
+    const current = await loadSettings()
+    if (current.accessKey === null || current.join === null) return { reachable: false, pulled: 0, pushed: 0, conflicts: [] }
+    return syncWith(replica, connectNode({ url: nodeUrl(current.join.host, current.join.port), accessKey: await keyBytes(current.accessKey), timeoutMs: 5000 }))
+}
+
+async function checkConflicts(recordId: string): Promise<unknown> {
+    const key = await churchKeyOrNull()
+    if (key === null) throw new Error("Unlock the church files first.")
+    const outcome = await reconcileService(replica, key, recordId)
+    if (outcome.status !== "merged") {
+        pendingMerge = null
+        return { status: outcome.status, rows: [] }
+    }
+    if (outcome.result.conflicts.length === 0) {
+        await commitResolution(replica, key, recordId, outcome.result.merged, outcome.parents, await deviceId((await device()).publicKey), Date.now())
+        pendingMerge = null
+        return { status: "merged", rows: [] }
+    }
+    pendingMerge = { recordId, result: outcome.result, parents: outcome.parents }
+    return { status: "conflict", rows: conflictRows(outcome.result) }
+}
+
+async function resolveConflicts(picks: Record<string, Pick>): Promise<unknown> {
+    const key = await churchKeyOrNull()
+    if (key === null) throw new Error("Unlock the church files first.")
+    if (pendingMerge === null) throw new Error("There is no conflict to settle.")
+    const result = applyPicks(pendingMerge.result, picks)
+    pendingMerge = { ...pendingMerge, result }
+    if (result.conflicts.length > 0) return { status: "conflict", rows: conflictRows(result) }
+    await commitResolution(replica, key, pendingMerge.recordId, result.merged, pendingMerge.parents, await deviceId((await device()).publicKey), Date.now())
+    pendingMerge = null
+    return { status: "settled", rows: [] }
+}
+
 export async function receiveChurchSync(e: IpcMainEvent, msg: any): Promise<void> {
     if (typeof msg !== "object" || msg === null || typeof msg.id !== "string" || typeof msg.action !== "string") {
         e.reply(CHURCH_SYNC_CHANNEL, { id: null, ok: false, error: GENERIC_ERROR })
@@ -153,6 +199,52 @@ export async function receiveChurchSync(e: IpcMainEvent, msg: any): Promise<void
                 result = await status()
                 break
             }
+            case "joinWithCode": {
+                if (typeof msg.code !== "string") throw new Error("Type the join code.")
+                const info = decodeJoinCode(msg.code)
+                if (info === null) throw new Error("That join code could not be read. Check it and try again.")
+                const current = await loadSettings()
+                const accessKey = await keyBytes(info.accessKey)
+                const request = await makeJoinRequest(current.deviceName || "Church computer", await device())
+                const url = nodeUrl(info.host, info.port)
+                const client = joinNode({ url, accessKey, timeoutMs: 5000 })
+                const hello = await client.ask({ op: "joinHello" })
+                if (!hello.ok || !("officePublicKey" in hello)) throw new Error("The church office computer did not answer.")
+                await client.ask({ op: "joinAsk", request })
+                joinState = { request, officePublicKey: hello.officePublicKey, url, accessKey }
+                current.role = "editor"
+                current.accessKey = info.accessKey
+                current.join = { host: info.host, port: info.port }
+                await saveSettings()
+                result = { safetyCode: await safetyCode(await fromB64(hello.officePublicKey), request) }
+                break
+            }
+            case "joinPoll": {
+                if (joinState === null) throw new Error("Ask to join first.")
+                const reply = await joinNode({ url: joinState.url, accessKey: joinState.accessKey, timeoutMs: 5000 }).ask({ op: "joinCheck", devicePublicKey: joinState.request.devicePublicKey })
+                if (reply.ok && "status" in reply && reply.status === "approved") {
+                    const churchKey = await openSealedChurchKey(reply.sealed, await device())
+                    if (reply.keyFile !== null) {
+                        await getChurchKeys().adoptChurchKey(churchKey, reply.keyFile)
+                        settings = null
+                        await loadSettings()
+                    }
+                    result = { status: "approved", adopted: reply.keyFile !== null }
+                } else {
+                    result = { status: reply.ok && "status" in reply ? reply.status : "unknown" }
+                }
+                break
+            }
+            case "syncNow":
+                result = await syncNow()
+                break
+            case "checkConflicts":
+                if (typeof msg.recordId !== "string") throw new Error("Choose a Sunday.")
+                result = await checkConflicts(msg.recordId)
+                break
+            case "resolveConflicts":
+                result = await resolveConflicts((msg.picks ?? {}) as Record<string, Pick>)
+                break
             default:
                 e.reply(CHURCH_SYNC_CHANNEL, { id, ok: false, error: "Unknown church sync action." })
                 return
