@@ -465,3 +465,47 @@ describe("mergeServices: sections only theirs has (n3x1)", () => {
         expect(sectionIds(result.merged)).toEqual(["main"])
     })
 })
+
+describe("mergeServices: a section mine deleted but theirs changed (n3x2)", () => {
+    const welcome = announcement("welcome", "Welcome", "Welcome slides")
+    const closing = announcement("benediction", "Benediction", "Go in peace")
+    const offering = announcement("offering", "Offering", "Thank you for giving")
+    const base = withSections([sectionOf("main", [welcome]), sectionOf("closing", [closing])])
+    const mine = withSections([sectionOf("main", [welcome])])
+    const theirs = withSections([sectionOf("main", [welcome]), sectionOf("closing", [closing, offering])])
+
+    it("keeps the section with theirs' new item and lists a section conflict", () => {
+        const result = mergeServices(base, mine, theirs)
+        expect(sectionIds(result.merged)).toEqual(["main", "closing"])
+        expect(result.merged.sections[1].items.map((item) => item.id)).toEqual(["benediction", "offering"])
+        expect(result.conflicts).toHaveLength(1)
+        expect(result.conflicts[0].itemId).toBe("section:closing")
+        expect(result.conflicts[0].kind).toBe("section")
+        expect(result.conflicts[0].sections?.mine).toBeNull()
+    })
+
+    it("resolves a section conflict to mine (stays deleted) or theirs (kept)", () => {
+        const result = mergeServices(base, mine, theirs)
+        const keepMine = resolveConflict(result, "section:closing", "mine")
+        expect(sectionIds(keepMine.merged)).toEqual(["main"])
+        expect(keepMine.conflicts).toEqual([])
+        const keepTheirs = resolveConflict(result, "section:closing", "theirs")
+        expect(sectionIds(keepTheirs.merged)).toEqual(["main", "closing"])
+        expect(keepTheirs.conflicts).toEqual([])
+        expect(() => resolveConflict(result, "section:closing", { merged: welcome })).toThrow("A section conflict resolves to mine or theirs")
+    })
+
+    it("keeps the section deleted, with no conflict, when theirs left it alone", () => {
+        const untouched = withSections([sectionOf("main", [welcome]), sectionOf("closing", [closing])])
+        const result = mergeServices(base, mine, untouched)
+        expect(sectionIds(result.merged)).toEqual(["main"])
+        expect(result.conflicts).toEqual([])
+    })
+
+    it("keeps the section when theirs only renamed it", () => {
+        const renamed = withSections([sectionOf("main", [welcome]), { ...sectionOf("closing", [closing]), name: "Closing words" }])
+        const result = mergeServices(base, mine, renamed)
+        expect(result.conflicts.map((c) => c.itemId)).toEqual(["section:closing"])
+        expect(result.merged.sections[1].name).toBe("Closing words")
+    })
+})

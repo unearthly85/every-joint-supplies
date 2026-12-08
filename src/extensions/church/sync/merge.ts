@@ -11,6 +11,12 @@ export interface ItemConflict {
     base: ServiceItem | null
     mine: ServiceItem | null
     theirs: ServiceItem | null
+    /** Absent for an item or service-field conflict. "section": a whole section (see `sections`). "move": an item both sides moved (see `move`). */
+    kind?: "section" | "move"
+    /** For kind "section": the section's three versions. Mine is null when mine deleted it. */
+    sections?: { base: ServiceSection | null; mine: ServiceSection | null; theirs: ServiceSection | null }
+    /** For kind "move": the id of the section the item sits in on each side. */
+    move?: { base: string | null; mine: string | null; theirs: string | null }
 }
 
 /** The merged service and the conflicts the merge could not decide. */
@@ -95,6 +101,7 @@ export function mergeServices(base: ChurchService | null, mine: ChurchService, t
         }
         merged.sections.push({ ...section, items })
     }
+    keepSectionsTheirsChanged(merged, base, mine, theirs, conflicts)
     addTheirsOnlySections(merged, base, mine, theirs)
     return { merged, conflicts }
 }
@@ -117,6 +124,24 @@ function insertSectionLikeTheirs(merged: ChurchService, theirs: ChurchService, s
     merged.sections.push(copy)
 }
 
+/**
+ * A section in base that mine deleted. If theirs left it as it was, it stays
+ * deleted. If theirs changed it (its fields or any item in it), keep theirs'
+ * version in the result and list a conflict with itemId "section:" + id, so
+ * the edit is never dropped silently.
+ */
+function keepSectionsTheirsChanged(merged: ChurchService, base: ChurchService | null, mine: ChurchService, theirs: ChurchService, conflicts: ItemConflict[]): void {
+    if (base === null) return
+    for (const baseSection of base.sections) {
+        if (mine.sections.some((s) => s.id === baseSection.id)) continue
+        const theirsSection = theirs.sections.find((s) => s.id === baseSection.id)
+        if (!theirsSection) continue
+        if (canonicalJson(theirsSection) === canonicalJson(baseSection)) continue
+        insertSectionLikeTheirs(merged, theirs, theirsSection)
+        conflicts.push({ itemId: "section:" + baseSection.id, sectionId: baseSection.id, base: null, mine: null, theirs: null, kind: "section", sections: { base: baseSection, mine: null, theirs: theirsSection } })
+    }
+}
+
 /** A section only theirs has (not in mine, not in base) is new on their side: add it with its items. */
 function addTheirsOnlySections(merged: ChurchService, base: ChurchService | null, mine: ChurchService, theirs: ChurchService): void {
     for (const section of theirs.sections) {
@@ -131,6 +156,8 @@ function addTheirsOnlySections(merged: ChurchService, base: ChurchService | null
  * result. An item conflict takes "mine", "theirs", a ready-made { merged }
  * item, or { parts } for a song (per-part picks applied with
  * applySongPartChoices). A service-field conflict takes "mine" or "theirs".
+ * A section conflict (itemId "section:" + id; mine deleted the section, theirs
+ * changed it) takes "mine" (stays deleted) or "theirs" (theirs' section is kept).
  * Throws when the id is not a conflict in the result or the choice does not
  * fit the conflict.
  */
@@ -140,6 +167,7 @@ export function resolveConflict(result: MergeResult, itemId: string, choice: Con
     const conflict = result.conflicts[index]
     const merged = JSON.parse(JSON.stringify(result.merged)) as ChurchService
     if (itemId.startsWith("service:")) resolveServiceConflict(merged, conflict, choice)
+    else if (itemId.startsWith("section:")) resolveSectionConflict(merged, conflict, choice)
     else resolveItemConflict(merged, conflict, choice)
     return { merged, conflicts: result.conflicts.filter((_, i) => i !== index) }
 }
@@ -236,6 +264,21 @@ function resolveServiceConflict(merged: ChurchService, conflict: ItemConflict, c
     if (!values) throw new Error("This conflict does not carry both versions of the field")
     const target = merged as unknown as Record<string, unknown>
     target[values.field] = values.theirs
+}
+
+function resolveSectionConflict(merged: ChurchService, conflict: ItemConflict, choice: ConflictChoice): void {
+    if (choice !== "mine" && choice !== "theirs") throw new Error("A section conflict resolves to mine or theirs")
+    const versions = conflict.sections
+    if (!versions) throw new Error("This conflict does not carry both versions of the section")
+    const chosen = versions[choice]
+    const at = merged.sections.findIndex((s) => s.id === conflict.sectionId)
+    if (chosen === null) {
+        if (at !== -1) merged.sections.splice(at, 1)
+        return
+    }
+    const copy = JSON.parse(JSON.stringify(chosen)) as ServiceSection
+    if (at === -1) merged.sections.push(copy)
+    else merged.sections[at] = copy
 }
 
 function resolveItemConflict(merged: ChurchService, conflict: ItemConflict, choice: ConflictChoice): void {
