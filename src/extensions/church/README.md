@@ -70,6 +70,8 @@ The "Add a hymn" box on the Sunday song panel (`SundayOrder.svelte`) is the volu
 
 `sync/merge.ts` is the item-level three-way merge for sync (P0-11 n3): two editors' copies of a Sunday service merge over their common ancestor, item by item and service field by field, so edits to different items both survive and two edits to the same item become a listed conflict (keep mine, keep theirs, a hand-built merge, or per-part picks for a song via `songPartChoices` / `applySongPartChoices`) instead of a silent clobber. Pure TypeScript, no UI, no network, no disk I/O.
 
+`sync/replica.ts` is the local replica for sync (P0-11 n4): a church copy or node folder holds only version files — `listVersions` lists them (ignoring anything else, like the church key file or P0-10 single-record files), `storeVersion` seals and stores a version under its immutable file name (same content twice is fine, different content under an existing name throws), `readVersion` opens one back, and `recordHeads` opens every version file of one record and returns the graph heads, counting files that fail to open as `unreadable` instead of throwing. Pure TypeScript, no UI, no network; it works on any `HostFolder` (memory or disk).
+
 ## Stage display
 
 `stage/layout.ts` builds the default stage layout (current words, part label, next words and item, clock, notes, and a stage message) and reads or sets the notes, chords, and message switches on it.
