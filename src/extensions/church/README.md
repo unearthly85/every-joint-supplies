@@ -74,6 +74,8 @@ The "Add a hymn" box on the Sunday song panel (`SundayOrder.svelte`) is the volu
 
 `sync/exchange.ts` is the sync exchange between two replicas over an abstract link (P0-11 n5): `syncWith` lists the remote folder, pulls the version files we lack, pushes the files the remote lacks, and lists a name with different content on both sides as a conflict instead of overwriting either; `serveFolder` answers a peer's requests against a `HostFolder` and refuses any name that is not a version file name, so only ciphertext `.ejs` version files ever move and nothing is deleted. A link that throws or rejects just means "not synced yet": the exchange returns `reachable: false` with what was done so far. Pure TypeScript, no UI, no real sockets, no disk I/O.
 
+`sync/joincode.ts` is the join code and the sealed sync messages (P0-11 n6a): an editor joins the office computer with a code the app shows — `encodeJoinCode` packs the node address (IPv4, host name, or IPv6), the port, and a fresh random 32-byte sync access key (`newAccessKey`) into a compact binary form and shows it as Crockford base32, "EJS-" plus groups of 4; `decodeJoinCode` takes the code back, forgiving case, spaces, dashes, O for 0, and I/L for 1. The code never carries the church key: `sealMessage` / `openMessage` seal sync messages under the access key in the same `.ejs` envelope, so a join code alone moves ciphertext nobody can read — the church key reaches a new computer only through the approved device hand-off (n6b). Pure TypeScript, no UI, no network, no new dependency.
+
 ## Stage display
 
 `stage/layout.ts` builds the default stage layout (current words, part label, next words and item, clock, notes, and a stage message) and reads or sets the notes, chords, and message switches on it.
