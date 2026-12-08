@@ -68,6 +68,8 @@ The "Add a hymn" box on the Sunday song panel (`SundayOrder.svelte`) is the volu
 
 `sync/graph.ts` is the version graph helper for sync (P0-11 n2): over stamps (ids with parent ids) it finds the heads, tests ancestry with a visited set so cycles cannot hang it, compares two head sets into same / theirs-ahead / mine-ahead / diverged, finds the lowest common ancestors, and lists parents that point at versions not yet received. Pure TypeScript, no UI, no network, no disk I/O.
 
+`sync/merge.ts` is the item-level three-way merge for sync (P0-11 n3): two editors' copies of a Sunday service merge over their common ancestor, item by item and service field by field, so edits to different items both survive and two edits to the same item become a listed conflict (keep mine, keep theirs, a hand-built merge, or per-part picks for a song via `songPartChoices` / `applySongPartChoices`) instead of a silent clobber. Pure TypeScript, no UI, no network, no disk I/O.
+
 ## Stage display
 
 `stage/layout.ts` builds the default stage layout (current words, part label, next words and item, clock, notes, and a stage message) and reads or sets the notes, chords, and message switches on it.
