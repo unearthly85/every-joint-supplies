@@ -509,3 +509,47 @@ describe("mergeServices: a section mine deleted but theirs changed (n3x2)", () =
         expect(result.merged.sections[1].name).toBe("Closing words")
     })
 })
+
+describe("mergeServices: items moved between sections (n3x3)", () => {
+    const welcome = announcement("welcome", "Welcome", "Welcome slides")
+    const benediction = announcement("benediction", "Benediction", "Go in peace")
+    const base = withSections([sectionOf("main", [welcome, sermon("Grace and peace")]), sectionOf("closing", [benediction]), sectionOf("extra", [])])
+
+    function holders(merged: ChurchService, itemId: string): string[] {
+        return merged.sections.filter((section) => section.items.some((item) => item.id === itemId)).map((section) => section.id)
+    }
+
+    it("takes a move only theirs made, keeps mine's edit elsewhere, and does not duplicate the item", () => {
+        const mine = withSections([sectionOf("main", [announcement("welcome", "Welcome", "Welcome, good morning"), sermon("Grace and peace")]), sectionOf("closing", [benediction]), sectionOf("extra", [])])
+        const theirs = withSections([sectionOf("main", [welcome]), sectionOf("closing", [benediction, sermon("Grace and peace")]), sectionOf("extra", [])])
+        const result = mergeServices(base, mine, theirs)
+        expect(result.conflicts).toEqual([])
+        expect(holders(result.merged, "sermon")).toEqual(["closing"])
+        expect(slideText(itemIn(result.merged, "welcome"))).toBe("Welcome, good morning")
+    })
+
+    it("takes a move only mine made together with theirs' edit of the same item", () => {
+        const mine = withSections([sectionOf("main", [welcome]), sectionOf("closing", [benediction, sermon("Grace and peace")]), sectionOf("extra", [])])
+        const theirs = withSections([sectionOf("main", [welcome, sermon("Grace and peace be with you all")]), sectionOf("closing", [benediction]), sectionOf("extra", [])])
+        const result = mergeServices(base, mine, theirs)
+        expect(result.conflicts).toEqual([])
+        expect(holders(result.merged, "sermon")).toEqual(["closing"])
+        expect(slideText(itemIn(result.merged, "sermon"))).toBe("Grace and peace be with you all")
+    })
+
+    it("lists a move conflict when both sides moved the item to different sections, and resolves it", () => {
+        const mine = withSections([sectionOf("main", [welcome]), sectionOf("closing", [benediction, sermon("Grace and peace")]), sectionOf("extra", [])])
+        const theirs = withSections([sectionOf("main", [welcome]), sectionOf("closing", [benediction]), sectionOf("extra", [sermon("Grace and peace")])])
+        const result = mergeServices(base, mine, theirs)
+        expect(result.conflicts.map((c) => c.itemId)).toEqual(["move:sermon"])
+        expect(result.conflicts[0].kind).toBe("move")
+        expect(result.conflicts[0].move).toEqual({ base: "main", mine: "closing", theirs: "extra" })
+        expect(holders(result.merged, "sermon")).toEqual(["closing"])
+        const keepTheirs = resolveConflict(result, "move:sermon", "theirs")
+        expect(holders(keepTheirs.merged, "sermon")).toEqual(["extra"])
+        expect(keepTheirs.conflicts).toEqual([])
+        const keepMine = resolveConflict(result, "move:sermon", "mine")
+        expect(holders(keepMine.merged, "sermon")).toEqual(["closing"])
+        expect(() => resolveConflict(result, "move:sermon", { merged: sermon("x") })).toThrow("A move conflict resolves to mine or theirs")
+    })
+})
