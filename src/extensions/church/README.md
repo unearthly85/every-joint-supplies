@@ -72,6 +72,8 @@ The "Add a hymn" box on the Sunday song panel (`SundayOrder.svelte`) is the volu
 
 `sync/replica.ts` is the local replica for sync (P0-11 n4): a church copy or node folder holds only version files — `listVersions` lists them (ignoring anything else, like the church key file or P0-10 single-record files), `storeVersion` seals and stores a version under its immutable file name (same content twice is fine, different content under an existing name throws), `readVersion` opens one back, and `recordHeads` opens every version file of one record and returns the graph heads, counting files that fail to open as `unreadable` instead of throwing. Pure TypeScript, no UI, no network; it works on any `HostFolder` (memory or disk).
 
+`sync/exchange.ts` is the sync exchange between two replicas over an abstract link (P0-11 n5): `syncWith` lists the remote folder, pulls the version files we lack, pushes the files the remote lacks, and lists a name with different content on both sides as a conflict instead of overwriting either; `serveFolder` answers a peer's requests against a `HostFolder` and refuses any name that is not a version file name, so only ciphertext `.ejs` version files ever move and nothing is deleted. A link that throws or rejects just means "not synced yet": the exchange returns `reachable: false` with what was done so far. Pure TypeScript, no UI, no real sockets, no disk I/O.
+
 ## Stage display
 
 `stage/layout.ts` builds the default stage layout (current words, part label, next words and item, clock, notes, and a stage message) and reads or sets the notes, chords, and message switches on it.
